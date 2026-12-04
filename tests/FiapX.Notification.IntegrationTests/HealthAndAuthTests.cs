@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using Shouldly;
 
@@ -45,6 +46,21 @@ public class HealthAndAuthTests(ApiFixture fixture)
         json.RootElement.GetProperty("status").GetString().ShouldBe("Healthy");
         json.RootElement.GetProperty("checks").GetProperty("postgres").GetString().ShouldBe("Healthy");
         json.RootElement.GetProperty("checks").GetProperty("rabbitmq").GetString().ShouldBe("Healthy");
+    }
+
+    [Fact]
+    public async Task Ready_StaysOkAndDegraded_WhenTheBrokerIsDown()
+    {
+        await using var factory = fixture.Factory.WithWebHostBuilder(builder =>
+            builder.UseSetting("RabbitMq:Uri", "amqp://guest:guest@127.0.0.1:1/"));
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync(new Uri("/health/ready", UriKind.Relative));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        json.RootElement.GetProperty("status").GetString().ShouldBe("Degraded");
+        json.RootElement.GetProperty("checks").GetProperty("rabbitmq").GetString().ShouldBe("Degraded");
     }
 
     [Fact]

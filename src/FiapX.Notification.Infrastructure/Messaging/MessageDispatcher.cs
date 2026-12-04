@@ -19,17 +19,17 @@ public enum DispatchOutcome
     /// <summary>The inbox already had this message id: ack.</summary>
     Duplicate,
 
-    /// <summary>Envelope without id/type, or a type this service does not handle: ack and warn (tolerant reader).</summary>
+    /// <summary>Envelope without id/type, or a type this service does not subscribe to: ack and warn (tolerant reader).</summary>
     Ignored,
 
-    /// <summary>Invalid data, or the handler kept failing after the in-process retries: reject to the DLQ.</summary>
+    /// <summary>Invalid data, a subscribed type with no handler, or the handler kept failing after the in-process retries: reject to the DLQ.</summary>
     Rejected,
 }
 
 /// <summary>
 /// Turns a raw AMQP body into a handler call, inside a transaction shared with the inbox. Handler failures are
 /// retried in process (fresh DI scope and transaction each time) with exponential backoff and jitter, because
-/// a requeued nack would not count towards the queue delivery limit and could loop forever.
+/// a requeued nack is redelivered immediately and would burn the delivery limit in milliseconds.
 /// Only cancellation (shutdown) propagates as an exception: the consumer then nacks with requeue.
 /// </summary>
 public sealed partial class MessageDispatcher(
@@ -102,6 +102,13 @@ public sealed partial class MessageDispatcher(
             .FirstOrDefault(h => h.EventType == envelope.Type);
         if (handler is null)
         {
+            // Subscribed but not implemented yet: keep the event in the DLQ instead of losing it with an ack.
+            if (RabbitMqTopology.Bindings.Contains(envelope.Type))
+            {
+                LogNoHandlerForBoundType(envelope.Id, envelope.Type);
+                return DispatchOutcome.Rejected;
+            }
+
             LogNotHandled(envelope.Id, envelope.Type);
             return DispatchOutcome.Ignored;
         }
@@ -170,6 +177,9 @@ public sealed partial class MessageDispatcher(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Ignoring message {MessageId}: type {EventType} is not handled by this service")]
     private partial void LogNotHandled(Guid messageId, string eventType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Rejecting message {MessageId} to the DLQ: type {EventType} is bound to the queue but has no handler")]
+    private partial void LogNoHandlerForBoundType(Guid messageId, string eventType);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Rejecting message {MessageId} ({EventType}) to the DLQ: invalid data")]
     private partial void LogInvalidData(Exception exception, Guid messageId, string eventType);

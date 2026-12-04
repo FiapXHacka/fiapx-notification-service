@@ -9,7 +9,7 @@ public static class HealthEndpoints
 {
     /// <summary>
     /// /health/live: the process answers (no dependencies, used by the liveness probe).
-    /// /health/ready: Postgres and RabbitMQ reachable (readiness probe takes the pod out of the Service).
+    /// /health/ready: Postgres reachable (otherwise the pod leaves the Service). RabbitMQ down is only Degraded, still 200.
     /// </summary>
     public static IEndpointRouteBuilder MapHealthEndpoints(this IEndpointRouteBuilder app)
     {

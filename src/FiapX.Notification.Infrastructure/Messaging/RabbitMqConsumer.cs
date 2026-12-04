@@ -10,7 +10,7 @@ namespace FiapX.Notification.Infrastructure.Messaging;
 /// Declares the topology and consumes the service queue with manual acknowledgements (ADR-0007):
 /// ack when processed, duplicated or ignored; reject (no requeue, so it goes to the DLQ) when the data is invalid
 /// or the handler kept failing; nack with requeue only when shutting down. A requeued nack is never used for a
-/// failure because it does not count towards the delivery limit.
+/// failure because the broker redelivers immediately, with no backoff.
 /// Without registered handlers it declares the queue but does not consume, so messages wait safely.
 /// </summary>
 public sealed partial class RabbitMqConsumer(
@@ -97,7 +97,7 @@ public sealed partial class RabbitMqConsumer(
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // Shutdown is not a failure: give the message back without counting a delivery attempt.
+            // Shutdown is not a failure: give the message back right away instead of waiting for the connection to drop.
             if (channel.IsOpen)
             {
                 await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, CancellationToken.None);

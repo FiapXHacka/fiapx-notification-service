@@ -69,6 +69,17 @@ public class ConsumerTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task BoundTypeWithoutHandler_GoesToTheDlq()
+    {
+        await using var broker = await ConnectAsync();
+        var messageId = Guid.CreateVersion7();
+
+        await broker.PublishEventAsync(messageId, "video.processing-failed", new { videoId = Guid.CreateVersion7() });
+
+        await Eventually.TrueAsync(() => broker.DeadLetteredAsync(DeadLetterQueue, messageId), "kept in the DLQ");
+    }
+
+    [Fact]
     public async Task EnvelopeWithoutIdOrType_IsAcked()
     {
         await using var broker = await ConnectAsync();

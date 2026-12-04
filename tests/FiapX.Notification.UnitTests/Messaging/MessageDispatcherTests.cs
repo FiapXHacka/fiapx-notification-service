@@ -55,14 +55,22 @@ public class MessageDispatcherTests
         await handler.DidNotReceiveWithAnyArgs().HandleAsync(default!, default);
     }
 
+    [Fact]
+    public async Task TypeNotBoundToTheQueue_IsIgnored()
+    {
+        var outcome = await CreateDispatcher(Handler("user.registered")).DispatchAsync(Envelope("video.uploaded"), CancellationToken.None);
+
+        outcome.ShouldBe(DispatchOutcome.Ignored);
+    }
+
     [Theory]
-    [InlineData("video.uploaded")]
     [InlineData("video.processed")]
-    public async Task TypeNotHandledByThisService_IsIgnored(string type)
+    [InlineData("video.processing-failed")]
+    public async Task BoundTypeWithoutHandler_IsRejectedInsteadOfLost(string type)
     {
         var outcome = await CreateDispatcher(Handler("user.registered")).DispatchAsync(Envelope(type), CancellationToken.None);
 
-        outcome.ShouldBe(DispatchOutcome.Ignored);
+        outcome.ShouldBe(DispatchOutcome.Rejected);
     }
 
     [Fact]

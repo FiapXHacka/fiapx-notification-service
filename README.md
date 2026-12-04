@@ -60,13 +60,14 @@ db/schema.sql                          DDL equivalente à migration InitialCreat
 |---|---|
 | Handler concluiu (efeito + inbox na mesma transação) | `ack` |
 | Duplicata (`(message_id, consumer)` já está na inbox) | `ack` |
-| Tipo não tratado por este serviço, ou envelope sem `id`/`type` | `ack` + log de aviso |
+| Tipo que não está ligado à fila, ou envelope sem `id`/`type` | `ack` + log de aviso |
+| Tipo ligado à fila, mas ainda sem handler | `reject` sem requeue → DLQ, para não perder o evento |
 | Tipo conhecido com `data` inválido (`InvalidMessageDataException`) | `reject` sem requeue → DLQ, sem retry |
 | Handler lança exceção | retry em processo (`MaxHandlerAttempts`, padrão 3), backoff exponencial com jitter a partir de `HandlerRetryDelay` (200 ms); esgotou → `reject` → DLQ |
-| Desligamento durante o processamento | `nack` com requeue (não conta tentativa) |
+| Desligamento durante o processamento | `nack` com requeue (gasta uma entrega do `x-delivery-limit`) |
 | Processo cai no meio | o broker reentrega e conta a entrega; o `x-delivery-limit` manda para a DLQ |
 
-`nack` com requeue nunca é usado para falha: no RabbitMQ 4 ele não incrementa o `delivery-count`, e a mensagem ficaria em loop.
+`nack` com requeue nunca é usado para falha: a reentrega é imediata, sem backoff (ADR-0007).
 Os handlers lançam `InvalidMessageDataException` para qualquer dado que não passe na validação.
 
 ## Configuração
