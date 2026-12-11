@@ -23,20 +23,36 @@ video-processor ── video.processing-failed ──┘                        
 
 | Issue | Escopo | Situação |
 |---|---|---|
-| #1 | Scaffold: Clean Architecture, consumer RabbitMQ com inbox, EF Core, JWT, health, OTel, CI + Sonar | este PR |
-| #2 | Projeção `user_contacts` a partir de `user.registered` | pendente |
+| #1 | Scaffold: Clean Architecture, consumer RabbitMQ com inbox, EF Core, JWT, health, OTel, CI + Sonar | feito |
+| #2 | Projeção `user_contacts` a partir de `user.registered` | feito |
 | #3 | E-mail de falha (`video.processing-failed`) | pendente |
 | #4 / #5 | Retry de envio, e-mail de sucesso | pendente |
 
-Até as issues #2 e #3 não existe nenhum handler, então o serviço **declara a fila mas não a consome**:
-as mensagens esperam na fila durável, sem descarte e sem ir para a DLQ.
+Com o handler de `user.registered` (#2), o serviço passa a consumir a fila. Enquanto `video.processing-failed` (#3) e
+`video.processed` (#5) não tiverem handler, essas mensagens vão para a DLQ (tipo ligado à fila sem handler), de onde
+podem ser reprocessadas com um *shovel*.
+
+### Projeção de contatos (#2)
+
+`user.registered` vira um **upsert atômico** em `user_contacts`:
+
+```sql
+INSERT ... ON CONFLICT (user_id) DO UPDATE SET ... WHERE user_contacts.updated_at < excluded.updated_at
+```
+
+- `updated_at` é o `time` do evento (em UTC), não a hora do processamento. O evento mais novo sempre vence, em qualquer
+  ordem de processamento. Um evento mais antigo que chega atrasado recebe `ack` e não altera nada.
+- Um único comando, em vez de ler e depois gravar: com `ConsumerConcurrency=4`, dois eventos do mesmo usuário podem rodar
+  ao mesmo tempo. Ler e depois gravar daria conflito de chave primária ou *lost update* (o evento mais antigo faria
+  commit por último e venceria).
+- Mesmo `id` de mensagem → inbox, o handler não roda de novo. E-mail sem `@` ou nome vazio → `InvalidMessageDataException` → DLQ.
 
 ## Estrutura
 
 ```
 src/
   FiapX.Notification.Domain/          UserContact, UserNotification (+ enums)
-  FiapX.Notification.Application/     Messaging: CloudEvent<T>, IIntegrationEventHandler
+  FiapX.Notification.Application/     Messaging: CloudEvent<T>, IIntegrationEventHandler; Contacts: contrato de user.registered
   FiapX.Notification.Infrastructure/  Persistence (EF Core + Npgsql, migrations), Messaging (RabbitMQ.Client),
                                       health checks, DI
   FiapX.Notification.Api/             Program.cs, JWT (JWKS do identity-service), OpenTelemetry, /health

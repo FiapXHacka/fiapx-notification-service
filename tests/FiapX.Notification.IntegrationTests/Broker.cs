@@ -25,13 +25,13 @@ internal sealed class Broker : IAsyncDisposable
         return new Broker(connection, channel);
     }
 
-    public static byte[] Envelope(Guid id, string type, object data) =>
+    public static byte[] Envelope(Guid id, string type, object data, DateTimeOffset? time = null) =>
         JsonSerializer.SerializeToUtf8Bytes(new CloudEvent<object>
         {
             Id = id,
             Source = "fiapx/tests",
             Type = type,
-            Time = DateTimeOffset.UtcNow,
+            Time = time ?? DateTimeOffset.UtcNow,
             Subject = id.ToString(),
             DataSchema = $"fiapx/{type}/v1",
             Data = data,
@@ -48,8 +48,8 @@ internal sealed class Broker : IAsyncDisposable
         await _channel.BasicPublishAsync(exchange, routingKey, mandatory: false, properties, body);
     }
 
-    public Task PublishEventAsync(Guid id, string type, object data) =>
-        PublishAsync("fiapx.events", type, Envelope(id, type, data));
+    public Task PublishEventAsync(Guid id, string type, object data, DateTimeOffset? time = null) =>
+        PublishAsync("fiapx.events", type, Envelope(id, type, data, time));
 
     public Task PublishRawToQueueAsync(string queue, string body) =>
         PublishAsync(string.Empty, queue, Encoding.UTF8.GetBytes(body));
