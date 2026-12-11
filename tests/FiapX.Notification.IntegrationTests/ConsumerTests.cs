@@ -27,7 +27,7 @@ public class ConsumerTests(ApiFixture fixture)
     }
 
     private static int AttemptsOf(Guid messageId) =>
-        UserRegisteredTestHandler.Attempts.TryGetValue(messageId, out var n) ? n : 0;
+        CountingUserRegisteredHandler.Attempts.TryGetValue(messageId, out var n) ? n : 0;
 
     [Fact]
     public async Task Topology_IsDeclaredWithItsDeadLetterQueue()
@@ -121,7 +121,7 @@ public class ConsumerTests(ApiFixture fixture)
         var userId = Guid.CreateVersion7();
 
         await broker.PublishEventAsync(messageId, "user.registered",
-            new { userId, email = "x@fiapx.dev", name = UserRegisteredTestHandler.FailingName });
+            new { userId, email = "x@fiapx.dev", name = CountingUserRegisteredHandler.FailingName });
 
         await Eventually.TrueAsync(() => broker.DeadLetteredAsync(DeadLetterQueue, messageId), "rejected to the DLQ");
         AttemptsOf(messageId).ShouldBe(3, "RabbitMq:MaxHandlerAttempts defaults to 3");
