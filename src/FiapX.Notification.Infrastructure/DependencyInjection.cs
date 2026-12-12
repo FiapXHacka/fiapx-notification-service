@@ -1,4 +1,6 @@
+using FiapX.Notification.Application.Messaging;
 using FiapX.Notification.Infrastructure.Messaging;
+using FiapX.Notification.Infrastructure.Messaging.Handlers;
 using FiapX.Notification.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -30,6 +32,7 @@ public static class DependencyInjection
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<RabbitMqConnection>();
         services.AddSingleton<MessageDispatcher>();
+        services.AddScoped<IIntegrationEventHandler, UserRegisteredHandler>();
         // Starts consuming only if at least one IIntegrationEventHandler is registered (see RabbitMqConsumer).
         services.AddHostedService<RabbitMqConsumer>();
 
