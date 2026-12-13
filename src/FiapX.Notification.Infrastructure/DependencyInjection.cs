@@ -1,6 +1,9 @@
+using FiapX.Notification.Application.Email;
 using FiapX.Notification.Application.Messaging;
+using FiapX.Notification.Infrastructure.Email;
 using FiapX.Notification.Infrastructure.Messaging;
 using FiapX.Notification.Infrastructure.Messaging.Handlers;
+using FiapX.Notification.Infrastructure.Notifications;
 using FiapX.Notification.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -33,6 +36,14 @@ public static class DependencyInjection
         services.AddSingleton<RabbitMqConnection>();
         services.AddSingleton<MessageDispatcher>();
         services.AddScoped<IIntegrationEventHandler, UserRegisteredHandler>();
+        services.AddScoped<IIntegrationEventHandler, VideoProcessingFailedHandler>();
+        services.AddScoped<IIntegrationEventHandler, VideoProcessedHandler>();
+
+        // E-mail is sent after the consumer commit, by a separate loop (ADR-0012).
+        services.AddOptions<SmtpOptions>().Bind(configuration.GetSection(SmtpOptions.Section)).ValidateDataAnnotations().ValidateOnStart();
+        services.AddOptions<NotificationOptions>().Bind(configuration.GetSection(NotificationOptions.Section)).ValidateDataAnnotations().ValidateOnStart();
+        services.AddSingleton<IEmailSender, SmtpEmailSender>();
+        services.AddHostedService<NotificationSender>();
         // Starts consuming only if at least one IIntegrationEventHandler is registered (see RabbitMqConsumer).
         services.AddHostedService<RabbitMqConsumer>();
 
@@ -47,12 +58,11 @@ public static class DependencyInjection
 
     /// <summary>
     /// Applies pending EF Core migrations (Database:MigrateOnStartup, e.g. in docker-compose). Safe with several replicas
-    /// starting together: EF Core 9+ takes a migration lock, implemented by Npgsql (NpgsqlMigrationDatabaseLock).
+    /// starting together thanks to <see cref="MigrationLock"/> (the built-in Npgsql lock alone is not, see there).
     /// </summary>
     public static async Task MigrateDatabaseAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
     {
         await using var scope = services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<NotificationDbContext>();
-        await db.Database.MigrateAsync(cancellationToken);
+        await scope.ServiceProvider.GetRequiredService<NotificationDbContext>().MigrateWithLockAsync(cancellationToken);
     }
 }
