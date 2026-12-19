@@ -1,10 +1,12 @@
 using System.Security.Cryptography;
 using FiapX.Notification.Application.Messaging;
+using FiapX.Notification.Infrastructure.Messaging.Handlers;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -46,7 +48,7 @@ public sealed class ApiFixture : IAsyncLifetime
         .WithPassword(Password)
         .Build();
 
-    /// <summary>Host with the test handler for user.registered.</summary>
+    /// <summary>Host with the real handlers (user.registered wrapped by a counter).</summary>
     public WebApplicationFactory<Program> Factory { get; private set; } = null!;
 
     /// <summary>Host with no handlers registered: it must declare the queue but not consume it.</summary>
@@ -95,9 +97,12 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.UseSetting("Auth:RequireHttpsMetadata", "false");
             builder.ConfigureTestServices(services =>
             {
+                // The real handlers, wrapped to count attempts; or none at all for the host that must not consume.
+                services.RemoveAll<IIntegrationEventHandler>();
                 if (registerHandler)
                 {
-                    services.AddScoped<IIntegrationEventHandler, UserRegisteredTestHandler>();
+                    services.AddScoped<UserRegisteredHandler>();
+                    services.AddScoped<IIntegrationEventHandler, CountingUserRegisteredHandler>();
                 }
 
                 // Stub of the discovery document: the signing key the tests use, no network call.
