@@ -9,8 +9,8 @@ namespace FiapX.Notification.IntegrationTests;
 public class MigrationTests(ApiFixture fixture)
 {
     /// <summary>
-    /// Database:MigrateOnStartup with several replicas starting together: EF Core 9+ takes a migration lock
-    /// (NpgsqlMigrationDatabaseLock), so concurrent MigrateAsync calls apply the migrations exactly once.
+    /// Database:MigrateOnStartup with several replicas starting together applies every migration exactly once.
+    /// With two or more migrations, a plain MigrateAsync fails here ("column already exists"): see MigrationLock.
     /// </summary>
     [Fact]
     public async Task ConcurrentMigrations_OnAFreshDatabase_ApplyOnce()
@@ -31,7 +31,7 @@ public class MigrationTests(ApiFixture fixture)
         await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
         {
             await using var db = new NotificationDbContext(options);
-            await db.Database.MigrateAsync();
+            await db.MigrateWithLockAsync();
         }));
 
         await using var check = new NotificationDbContext(options);

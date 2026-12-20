@@ -84,4 +84,35 @@ public class UserNotificationTests
         Should.Throw<ArgumentException>(() => n.RecordFailure(" ", 3));
         Should.Throw<ArgumentOutOfRangeException>(() => n.RecordFailure("x", 0));
     }
+
+    [Fact]
+    public void VideoFailed_KeepsTheReasonAndStartsPending()
+    {
+        var n = UserNotification.VideoFailed(Guid.CreateVersion7(), Guid.CreateVersion7(), " VIDEO_TOO_LONG ", " o vídeo tem 601 s ", new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero));
+
+        n.Type.ShouldBe(NotificationType.VideoFailed);
+        n.Status.ShouldBe(NotificationStatus.Pending);
+        n.ErrorCode.ShouldBe("VIDEO_TOO_LONG");
+        n.ErrorMessage.ShouldBe("o vídeo tem 601 s");
+    }
+
+    [Theory]
+    [InlineData("", "x")]
+    [InlineData("INVALID_VIDEO", " ")]
+    public void VideoFailed_RequiresCodeAndMessage(string code, string message) =>
+        Should.Throw<ArgumentException>(() =>
+            UserNotification.VideoFailed(Guid.CreateVersion7(), Guid.CreateVersion7(), code, message, DateTimeOffset.UtcNow));
+
+    [Fact]
+    public void GiveUp_FailsWithoutCountingAnAttempt()
+    {
+        var n = UserNotification.Create(Guid.CreateVersion7(), Guid.CreateVersion7(), NotificationType.VideoFailed, DateTimeOffset.UtcNow);
+
+        n.GiveUp("no contact");
+
+        n.Status.ShouldBe(NotificationStatus.Failed);
+        n.Attempts.ShouldBe(0);
+        n.LastError.ShouldBe("no contact");
+        Should.Throw<InvalidOperationException>(() => n.GiveUp("again"));
+    }
 }

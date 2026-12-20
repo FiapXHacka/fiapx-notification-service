@@ -12,7 +12,8 @@ public sealed record NotificationResponse(
     NotificationStatus Status,
     int Attempts,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? SentAt);
+    DateTimeOffset? SentAt,
+    string? ErrorCode);
 
 public static class NotificationEndpoints
 {
@@ -36,7 +37,7 @@ public static class NotificationEndpoints
             .Where(n => n.UserId == userId)
             .OrderByDescending(n => n.CreatedAt)
             .Take(PageSize)
-            .Select(n => new NotificationResponse(n.Id, n.VideoId, n.Type, n.Status, n.Attempts, n.CreatedAt, n.SentAt))
+            .Select(n => new NotificationResponse(n.Id, n.VideoId, n.Type, n.Status, n.Attempts, n.CreatedAt, n.SentAt, n.ErrorCode))
             .ToListAsync(cancellationToken);
         return TypedResults.Ok(items);
     }

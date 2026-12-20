@@ -1,15 +1,19 @@
 using System.Security.Cryptography;
 using FiapX.Notification.Application.Messaging;
+using FiapX.Notification.Infrastructure.Messaging.Handlers;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Containers;
 using Testcontainers.PostgreSql;
 using Testcontainers.RabbitMq;
 
@@ -33,6 +37,9 @@ public sealed class ApiFixture : IAsyncLifetime
     private const string User = "fiapx";
     private const string Password = "fiapx";
 
+    /// <summary>Short, so the "contact never arrives" case finishes quickly; long enough for a late contact to make it.</summary>
+    public static readonly TimeSpan ContactWaitTimeout = TimeSpan.FromSeconds(4);
+
     private readonly RSA _rsa = RSA.Create(2048);
 
     public PostgreSqlContainer Postgres { get; } = new PostgreSqlBuilder("postgres:17.12-alpine")
@@ -46,7 +53,16 @@ public sealed class ApiFixture : IAsyncLifetime
         .WithPassword(Password)
         .Build();
 
-    /// <summary>Host with the test handler for user.registered.</summary>
+    /// <summary>SMTP server with an HTTP API to read what was sent (same image as the docker-compose).</summary>
+    public IContainer Mailpit { get; } = new ContainerBuilder("axllent/mailpit:v1.34.0")
+        .WithPortBinding(1025, true)
+        .WithPortBinding(8025, true)
+        .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(8025).ForPath("/readyz")))
+        .Build();
+
+    public Mailpit MailpitApi { get; private set; } = null!;
+
+    /// <summary>Host with the real handlers (user.registered wrapped by a counter).</summary>
     public WebApplicationFactory<Program> Factory { get; private set; } = null!;
 
     /// <summary>Host with no handlers registered: it must declare the queue but not consume it.</summary>
@@ -62,7 +78,8 @@ public sealed class ApiFixture : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        await Task.WhenAll(Postgres.StartAsync(), RabbitMq.StartAsync());
+        await Task.WhenAll(Postgres.StartAsync(), RabbitMq.StartAsync(), Mailpit.StartAsync());
+        MailpitApi = new Mailpit(new Uri($"http://{Mailpit.Hostname}:{Mailpit.GetMappedPublicPort(8025)}"));
         SigningKey = new RsaSecurityKey(_rsa) { KeyId = "test-key" };
 
         await RabbitMq.ExecAsync(["rabbitmqctl", "add_vhost", NoHandlersVhost]);
@@ -93,11 +110,20 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.UseSetting("Auth:Audience", Audience);
             builder.UseSetting("Auth:MetadataAddress", "http://identity.test/.well-known/openid-configuration");
             builder.UseSetting("Auth:RequireHttpsMetadata", "false");
+            builder.UseSetting("Smtp:Host", Mailpit.Hostname);
+            builder.UseSetting("Smtp:Port", Mailpit.GetMappedPublicPort(1025).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            builder.UseSetting("Notifications:PollInterval", "00:00:00.200");
+            builder.UseSetting("Notifications:ContactWaitTimeout", ContactWaitTimeout.ToString());
             builder.ConfigureTestServices(services =>
             {
+                // The real handlers, wrapped to count attempts; or none at all for the host that must not consume.
+                services.RemoveAll<IIntegrationEventHandler>();
                 if (registerHandler)
                 {
-                    services.AddScoped<IIntegrationEventHandler, UserRegisteredTestHandler>();
+                    services.AddScoped<UserRegisteredHandler>();
+                    services.AddScoped<IIntegrationEventHandler, CountingUserRegisteredHandler>();
+                    services.AddScoped<IIntegrationEventHandler, VideoProcessingFailedHandler>();
+                    services.AddScoped<IIntegrationEventHandler, VideoProcessedHandler>();
                 }
 
                 // Stub of the discovery document: the signing key the tests use, no network call.
@@ -142,6 +168,8 @@ public sealed class ApiFixture : IAsyncLifetime
             await NoHandlersFactory.DisposeAsync();
         }
 
+        MailpitApi?.Dispose();
+        await Mailpit.DisposeAsync();
         await Postgres.DisposeAsync();
         await RabbitMq.DisposeAsync();
         _rsa.Dispose();

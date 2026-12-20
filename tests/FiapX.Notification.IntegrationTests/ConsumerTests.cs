@@ -27,7 +27,7 @@ public class ConsumerTests(ApiFixture fixture)
     }
 
     private static int AttemptsOf(Guid messageId) =>
-        UserRegisteredTestHandler.Attempts.TryGetValue(messageId, out var n) ? n : 0;
+        CountingUserRegisteredHandler.Attempts.TryGetValue(messageId, out var n) ? n : 0;
 
     [Fact]
     public async Task Topology_IsDeclaredWithItsDeadLetterQueue()
@@ -66,17 +66,6 @@ public class ConsumerTests(ApiFixture fixture)
         await Eventually.TrueAsync(async () => await broker.MessageCountAsync(Queue) == 0, "message acked");
         (await broker.DeadLetteredAsync(DeadLetterQueue, messageId)).ShouldBeFalse();
         (await QueryAsync(db => db.InboxMessages.AnyAsync(m => m.MessageId == messageId))).ShouldBeFalse();
-    }
-
-    [Fact]
-    public async Task BoundTypeWithoutHandler_GoesToTheDlq()
-    {
-        await using var broker = await ConnectAsync();
-        var messageId = Guid.CreateVersion7();
-
-        await broker.PublishEventAsync(messageId, "video.processing-failed", new { videoId = Guid.CreateVersion7() });
-
-        await Eventually.TrueAsync(() => broker.DeadLetteredAsync(DeadLetterQueue, messageId), "kept in the DLQ");
     }
 
     [Fact]
@@ -121,7 +110,7 @@ public class ConsumerTests(ApiFixture fixture)
         var userId = Guid.CreateVersion7();
 
         await broker.PublishEventAsync(messageId, "user.registered",
-            new { userId, email = "x@fiapx.dev", name = UserRegisteredTestHandler.FailingName });
+            new { userId, email = "x@fiapx.dev", name = CountingUserRegisteredHandler.FailingName });
 
         await Eventually.TrueAsync(() => broker.DeadLetteredAsync(DeadLetterQueue, messageId), "rejected to the DLQ");
         AttemptsOf(messageId).ShouldBe(3, "RabbitMq:MaxHandlerAttempts defaults to 3");
