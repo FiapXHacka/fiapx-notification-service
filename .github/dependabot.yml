@@ -13,13 +13,24 @@ updates:
     commit-message:
       prefix: build
     groups:
+      # One PR for all of them: db/schema.sql records the EF version and must be regenerated on each bump.
+      ef-core:
+        patterns: ["Microsoft.EntityFrameworkCore*", "Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore", "dotnet-ef"]
       opentelemetry:
         patterns: ["OpenTelemetry*", "Npgsql.OpenTelemetry"]
       testing:
         patterns: ["xunit*", "Microsoft.NET.Test.Sdk", "coverlet*", "Shouldly", "NSubstitute", "Testcontainers*"]
+    # The team stays on .NET 10 LTS: major versions are upgraded by hand.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
     commit-message:
       prefix: build
+    # The team stays on .NET 10 LTS: major versions are upgraded by hand.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
