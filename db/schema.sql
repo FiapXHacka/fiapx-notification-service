@@ -75,3 +75,28 @@ BEGIN
 END $EF$;
 COMMIT;
 
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261213223424_AddNotificationErrorDetails') THEN
+    ALTER TABLE notifications ADD error_code text;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261213223424_AddNotificationErrorDetails') THEN
+    ALTER TABLE notifications ADD error_message text;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261213223424_AddNotificationErrorDetails') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261213223424_AddNotificationErrorDetails', '10.0.15');
+    END IF;
+END $EF$;
+COMMIT;
+

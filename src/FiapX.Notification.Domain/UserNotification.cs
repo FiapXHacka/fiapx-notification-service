@@ -39,6 +39,23 @@ public sealed class UserNotification
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset? SentAt { get; private set; }
 
+    /// <summary>Contract error code of a failed video (video.processing-failed); null for other types.</summary>
+    public string? ErrorCode { get; private set; }
+
+    /// <summary>User-safe reason published by the worker; null for other types.</summary>
+    public string? ErrorMessage { get; private set; }
+
+    /// <summary>The user must hear that the video failed and why (RF-05).</summary>
+    public static UserNotification VideoFailed(Guid userId, Guid videoId, string errorCode, string errorMessage, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(errorCode);
+        ArgumentException.ThrowIfNullOrWhiteSpace(errorMessage);
+        var notification = Create(userId, videoId, NotificationType.VideoFailed, now);
+        notification.ErrorCode = errorCode.Trim();
+        notification.ErrorMessage = errorMessage.Trim();
+        return notification;
+    }
+
     public static UserNotification Create(Guid userId, Guid videoId, NotificationType type, DateTimeOffset now)
     {
         if (userId == Guid.Empty)
@@ -84,6 +101,15 @@ public sealed class UserNotification
         {
             Status = NotificationStatus.Failed;
         }
+    }
+
+    /// <summary>Stops trying without an attempt (e.g. the user has no contact): the notification can never be sent.</summary>
+    public void GiveUp(string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        EnsurePending();
+        Status = NotificationStatus.Failed;
+        LastError = reason;
     }
 
     private void EnsurePending()

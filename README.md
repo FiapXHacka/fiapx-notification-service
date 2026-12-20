@@ -25,12 +25,11 @@ video-processor ── video.processing-failed ──┘                        
 |---|---|---|
 | #1 | Scaffold: Clean Architecture, consumer RabbitMQ com inbox, EF Core, JWT, health, OTel, CI + Sonar | feito |
 | #2 | Projeção `user_contacts` a partir de `user.registered` | feito |
-| #3 | E-mail de falha (`video.processing-failed`) | pendente |
+| #3 | E-mail de falha (`video.processing-failed`) | feito |
 | #4 / #5 | Retry de envio, e-mail de sucesso | pendente |
 
-Com o handler de `user.registered` (#2), o serviço passa a consumir a fila. Enquanto `video.processing-failed` (#3) e
-`video.processed` (#5) não tiverem handler, essas mensagens vão para a DLQ (tipo ligado à fila sem handler), de onde
-podem ser reprocessadas com um *shovel*.
+Os três tipos ligados à fila têm handler. O de `video.processed` só confirma a mensagem (via inbox) até o e-mail de
+sucesso (#5) existir, para os eventos não irem para a DLQ.
 
 ### Projeção de contatos (#2)
 
@@ -46,6 +45,27 @@ INSERT ... ON CONFLICT (user_id) DO UPDATE SET ... WHERE user_contacts.updated_a
   ao mesmo tempo. Ler e depois gravar daria conflito de chave primária ou *lost update* (o evento mais antigo faria
   commit por último e venceria).
 - Mesmo `id` de mensagem → inbox, o handler não roda de novo. E-mail sem `@` ou nome vazio → `InvalidMessageDataException` → DLQ.
+
+### E-mail de falha (#3)
+
+Segue o [ADR-0012](https://github.com/FiapXHacka/fiapx/blob/main/docs/adr/0012-notificacao-por-email.md): **o e-mail nunca é enviado
+dentro da transação do consumer.**
+
+1. `video.processing-failed` → o handler grava a notificação `PENDING` (com `errorCode` e `errorMessage`) na mesma transação
+   da inbox, com `INSERT ... ON CONFLICT (video_id, type) DO NOTHING`. Vários eventos de falha do mesmo vídeo (worker e
+   reconciliador, reentrega) geram **um** e-mail, mesmo processados ao mesmo tempo.
+2. O `NotificationSender` (`BackgroundService`) pega uma notificação por transação com `FOR UPDATE SKIP LOCKED`: réplicas
+   não enviam o mesmo e-mail. Ele envia via SMTP (MailKit) e marca `SENT` logo depois que o servidor aceita.
+3. **Contato que ainda não chegou** (o `user.registered` atrasou): o evento recebe ack mesmo assim, e a notificação espera
+   o contato. O sender só pega notificações cujo contato já existe. Depois de `Notifications:ContactWaitTimeout` sem
+   contato, a notificação vira `FAILED`. Isso evita o `nack(requeue)`, que o ADR-0007 proíbe para falhas, porque gastaria
+   o limite de entregas em milissegundos.
+4. Falha no SMTP: nova tentativa na rodada seguinte, até `Notifications:MaxSendAttempts`, e depois `FAILED`. O backoff
+   exponencial entre as tentativas é a issue #4.
+
+O texto do e-mail (HTML + texto puro) traz um motivo amigável por `errorCode` e, como detalhe, a mensagem segura do worker.
+Para um código desconhecido, usa só a mensagem do worker. O evento não traz o nome do arquivo, então o e-mail identifica
+o vídeo pelo id.
 
 ## Estrutura
 
@@ -105,6 +125,13 @@ Chaves canônicas, iguais nos três serviços .NET. Credenciais nunca ficam no `
 | `Auth:MetadataAddress` | `http://localhost:8091/.well-known/openid-configuration` | Discovery OIDC do identity-service, alcançável pelo serviço |
 | `Auth:RequireHttpsMetadata` | `true` (`false` em Development) | `false` só localmente e no compose |
 | `Database:MigrateOnStartup` | `false` | `true` no docker-compose |
+| `Smtp:Host` / `Smtp:Port` | `localhost` / `1025` | Mailpit no compose; interface SMTP do SES na AWS (porta 587) |
+| `Smtp:From` | `FIAP X <no-reply@fiapx.local>` | Remetente |
+| `Smtp:Username` / `Smtp:Password` | vazios | Credenciais SMTP do SES (Secrets Manager); vazias para o Mailpit |
+| `Smtp:Security` | `Auto` | `Auto` usa STARTTLS quando o servidor oferece; `None`, `StartTls`, `SslOnConnect` |
+| `Notifications:PollInterval` | `00:00:02` | Intervalo do sender quando não há o que enviar |
+| `Notifications:MaxSendAttempts` | `3` | Tentativas de envio antes de `FAILED` |
+| `Notifications:ContactWaitTimeout` | `00:15:00` | Quanto uma notificação espera o `user.registered` do usuário |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` | — / `notification-service` | Exportação OTLP |
 
 A fila, a DLQ e o limite de entregas são constantes no código (`RabbitMqTopology`), porque fazem parte do contrato da topologia.
@@ -145,9 +172,11 @@ dotnet ef migrations add <Nome> $EF -o Persistence/Migrations
 dotnet ef migrations script --idempotent $EF -o db/schema.sql
 ```
 
-`Database:MigrateOnStartup=true` é seguro com várias réplicas subindo juntas: o EF Core 9+ pega um lock de migration,
-e o provider Npgsql o implementa (`NpgsqlMigrationDatabaseLock`). Um teste de integração roda 4 `MigrateAsync`
-simultâneos num banco vazio.
+`Database:MigrateOnStartup=true` é seguro com várias réplicas subindo juntas porque `MigrationLock` envolve a migração
+inteira num `pg_advisory_lock` de sessão. O lock nativo **não basta**: o Npgsql trava a `__EFMigrationsHistory` dentro da
+transação, e o EF Core 10 faz commit a cada migration. O lock é solto entre uma migration e outra, enquanto a lista de
+pendentes foi lida uma vez só. Com duas migrations pendentes, outra réplica aplica a segunda nesse intervalo, e esta falha
+ao aplicá-la de novo ("column already exists"). Um teste de integração roda 4 migrações simultâneas num banco vazio.
 
 ## CI
 
