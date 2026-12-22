@@ -18,4 +18,7 @@ public sealed class NotificationOptions
     /// come from different services, so the failure can arrive before the contact (eventual consistency).
     /// </summary>
     public TimeSpan ContactWaitTimeout { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>Feature flag: when true, sends an e-mail when a video finishes processing (issue #5).</summary>
+    public bool NotifyOnSuccess { get; set; }
 }
