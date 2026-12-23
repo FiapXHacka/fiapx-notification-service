@@ -3,7 +3,7 @@ using MailKit.Security;
 
 namespace FiapX.Notification.Infrastructure.Email;
 
-/// <summary>SMTP provider: Mailpit in docker-compose, the Amazon SES SMTP interface on AWS (ADR-0012).</summary>
+/// <summary>SMTP settings for local Mailpit and other SMTP providers.</summary>
 public sealed class SmtpOptions
 {
     public const string Section = "Smtp";
@@ -18,12 +18,12 @@ public sealed class SmtpOptions
     [Required]
     public string From { get; set; } = "FIAP X <no-reply@fiapx.local>";
 
-    /// <summary>Empty for Mailpit; the SES SMTP credentials on AWS (from Secrets Manager, never from appsettings).</summary>
+    /// <summary>Optional SMTP authentication; not used by the SES API provider.</summary>
     public string? Username { get; set; }
 
     public string? Password { get; set; }
 
-    /// <summary>Auto uses STARTTLS when the server offers it (SES on 587) and plain SMTP otherwise (Mailpit).</summary>
+    /// <summary>Auto uses STARTTLS when the server offers it and plain SMTP otherwise.</summary>
     public SecureSocketOptions Security { get; set; } = SecureSocketOptions.Auto;
 
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
