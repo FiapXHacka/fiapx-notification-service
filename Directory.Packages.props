@@ -24,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup Label="E-mail">
+    <PackageVersion Include="AWSSDK.SimpleEmailV2" Version="4.1.101.1" />
     <PackageVersion Include="MailKit" Version="5.1.0" />
   </ItemGroup>
 

@@ -14,7 +14,7 @@ identity-service ── user.registered ─────────┐
 video-processor ── video.processed ──────────┤──▶ RabbitMQ (fiapx.events) ──▶ notification-service.events (quorum, DLQ)
 video-processor ── video.processing-failed ──┘                                       │
                                                                                      ▼
-                                                     notification-service (este repo) ── SMTP ──▶ usuário
+                                                     notification-service (este repo) ── SMTP / SES API ──▶ usuário
                                                               │
                                                        notification_db (Postgres)
 ```
@@ -55,7 +55,8 @@ dentro da transação do consumer.**
    da inbox, com `INSERT ... ON CONFLICT (video_id, type) DO NOTHING`. Vários eventos de falha do mesmo vídeo (worker e
    reconciliador, reentrega) geram **um** e-mail, mesmo processados ao mesmo tempo.
 2. O `NotificationSender` (`BackgroundService`) pega uma notificação por transação com `FOR UPDATE SKIP LOCKED`: réplicas
-   não enviam o mesmo e-mail. Ele envia via SMTP (MailKit) e marca `SENT` logo depois que o servidor aceita.
+   não enviam o mesmo e-mail. Envia pelo Mailpit/SMTP local ou pela API SES com IRSA na AWS e marca `SENT` logo depois
+   que o provedor aceita.
 3. **Contato que ainda não chegou** (o `user.registered` atrasou): o evento recebe ack mesmo assim, e a notificação espera
    o contato. O sender só pega notificações cujo contato já existe. Depois de `Notifications:ContactWaitTimeout` sem
    contato, a notificação vira `FAILED`. Isso evita o `nack(requeue)`, que o ADR-0007 proíbe para falhas, porque gastaria
@@ -125,16 +126,22 @@ Chaves canônicas, iguais nos três serviços .NET. Credenciais nunca ficam no `
 | `Auth:MetadataAddress` | `http://localhost:8091/.well-known/openid-configuration` | Discovery OIDC do identity-service, alcançável pelo serviço |
 | `Auth:RequireHttpsMetadata` | `true` (`false` em Development) | `false` só localmente e no compose |
 | `Database:MigrateOnStartup` | `false` | `true` no docker-compose |
-| `Smtp:Host` / `Smtp:Port` | `localhost` / `1025` | Mailpit no compose; interface SMTP do SES na AWS (porta 587) |
-| `Smtp:From` | `FIAP X <no-reply@fiapx.local>` | Remetente |
-| `Smtp:Username` / `Smtp:Password` | vazios | Credenciais SMTP do SES (Secrets Manager); vazias para o Mailpit |
-| `Smtp:Security` | `Auto` | `Auto` usa STARTTLS quando o servidor oferece; `None`, `StartTls`, `SslOnConnect` |
+| `Email:Provider` | `Smtp` | `Smtp` para Mailpit local; `Ses` para a API Amazon SES na AWS |
+| `Email:From` | — | Endereço verificado, obrigatório quando `Email:Provider=Ses` |
+| `Smtp:Host` / `Smtp:Port` | `localhost` / `1025` | Servidor SMTP, normalmente Mailpit no compose |
+| `Smtp:From` | `FIAP X <no-reply@fiapx.local>` | Remetente SMTP |
+| `Smtp:Username` / `Smtp:Password` | vazios | Autenticação SMTP opcional; não é usada pela API SES |
+| `Smtp:Security` | `Auto` | `Auto` usa STARTTLS quando disponível; `None`, `StartTls`, `SslOnConnect` |
 | `Notifications:PollInterval` | `00:00:02` | Intervalo do sender quando não há o que enviar |
 | `Notifications:MaxSendAttempts` | `3` | Tentativas de envio antes de `FAILED` |
 | `Notifications:ContactWaitTimeout` | `00:15:00` | Quanto uma notificação espera o `user.registered` do usuário |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` | — / `notification-service` | Exportação OTLP |
 
 A fila, a DLQ e o limite de entregas são constantes no código (`RabbitMqTopology`), porque fazem parte do contrato da topologia.
+
+Na AWS, configure `Email:Provider=Ses` e `Email:From` com um endereço pertencente à identidade verificada. O cliente SES
+usa a cadeia padrão do AWS SDK e as credenciais temporárias da role IRSA; não configure access keys ou credenciais SMTP.
+O ARN dessa identidade deve ser fornecido ao `fiapx-infra-k8s` para restringir `ses:SendEmail` à identidade correta.
 
 Endpoints: `GET /health/live` e `GET /health/ready` (anônimos) e `GET /notifications`, que exige JWT e lista as 50
 notificações mais recentes do usuário do token (`sub`). O token é validado (RS256, issuer, audience e expiração) com as
