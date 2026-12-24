@@ -18,12 +18,16 @@ namespace FiapX.Notification.Infrastructure.Notifications;
 /// <remarks>
 /// Only notifications whose contact already exists are picked, so a user whose user.registered is late does not
 /// block the queue. After <see cref="NotificationOptions.ContactWaitTimeout"/> without a contact, the notification
-/// is given up. A failed send is retried on the next round (a full backoff is issue #4).
+/// is given up. A failed send stays PENDING with <c>next_attempt_at</c> set by an exponential backoff, so an SMTP
+/// outage neither loses the notification nor retries it in a tight loop; after
+/// <see cref="NotificationOptions.MaxSendAttempts"/> it is FAILED (ADR-0012). The wait is in the row, so it survives a
+/// restart and does not hold the sender while it lasts.
 /// </remarks>
 public sealed partial class NotificationSender(
     IServiceScopeFactory scopeFactory,
     IOptions<NotificationOptions> options,
     TimeProvider time,
+    NotificationMetrics metrics,
     ILogger<NotificationSender> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -49,21 +53,22 @@ public sealed partial class NotificationSender(
         }
     }
 
-    /// <summary>Handles every notification that can be handled now; returns how many were.</summary>
+    /// <summary>Handles every notification that is due now; returns how many were.</summary>
     internal async Task<int> SendPendingAsync(CancellationToken cancellationToken)
     {
-        // A notification that failed in this round waits for the next one, instead of being retried in a tight loop.
-        var failedThisRound = new List<Guid>();
         var handled = 0;
-        while (await HandleNextAsync(failedThisRound, cancellationToken))
+        while (await HandleNextAsync(cancellationToken) is { } outcome)
         {
+            metrics.Record(outcome.Status, outcome.Type); // after the commit: a rolled-back attempt is not counted
             handled++;
         }
 
         return handled;
     }
 
-    private async Task<bool> HandleNextAsync(List<Guid> skip, CancellationToken cancellationToken)
+    private sealed record Outcome(string Status, NotificationType Type);
+
+    private async Task<Outcome?> HandleNextAsync(CancellationToken cancellationToken)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<NotificationDbContext>();
@@ -77,13 +82,13 @@ public sealed partial class NotificationSender(
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
             var pending = EnumNames.ToDatabase(NotificationStatus.Pending);
-            var contactDeadline = time.GetUtcNow() - settings.ContactWaitTimeout;
-            var skipIds = skip.ToArray();
+            var now = time.GetUtcNow();
+            var contactDeadline = now - settings.ContactWaitTimeout;
             var candidates = await db.Notifications
                 .FromSql($"""
                     SELECT n.* FROM notifications n
                      WHERE n.status = {pending}
-                       AND NOT (n.id = ANY({skipIds}))
+                       AND (n.next_attempt_at IS NULL OR n.next_attempt_at <= {now})
                        AND (EXISTS (SELECT 1 FROM user_contacts c WHERE c.user_id = n.user_id) OR n.created_at < {contactDeadline})
                      ORDER BY n.created_at
                      LIMIT 1
@@ -92,7 +97,7 @@ public sealed partial class NotificationSender(
                 .ToListAsync(ct);
             if (candidates is not [var notification])
             {
-                return false;
+                return null;
             }
 
             var contact = await db.UserContacts.AsNoTracking().FirstOrDefaultAsync(c => c.UserId == notification.UserId, ct);
@@ -103,12 +108,17 @@ public sealed partial class NotificationSender(
             }
             else
             {
-                await SendAsync(sender, notification, contact, settings, skip, ct);
+                await SendAsync(sender, notification, contact, settings, ct);
             }
 
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
-            return true;
+            return new Outcome(notification.Status switch
+            {
+                NotificationStatus.Sent => "sent",
+                NotificationStatus.Failed => "failed",
+                _ => "retry",
+            }, notification.Type);
         }, cancellationToken);
     }
 
@@ -117,7 +127,6 @@ public sealed partial class NotificationSender(
         UserNotification notification,
         UserContact contact,
         NotificationOptions settings,
-        List<Guid> skip,
         CancellationToken cancellationToken)
     {
         if (notification.Type != NotificationType.VideoFailed)
@@ -137,17 +146,27 @@ public sealed partial class NotificationSender(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            notification.RecordFailure(ex.Message, settings.MaxSendAttempts);
-            skip.Add(notification.Id);
-            LogSendFailed(ex, notification.Id, notification.Attempts, settings.MaxSendAttempts);
+            var retryAt = time.GetUtcNow() + settings.RetryDelay(notification.Attempts + 1, 0.8 + (0.4 * Random.Shared.NextDouble()));
+            notification.RecordFailure(ex.Message, settings.MaxSendAttempts, retryAt);
+            if (notification.Status == NotificationStatus.Failed)
+            {
+                LogSendGivenUp(ex, notification.Id, notification.Attempts);
+            }
+            else
+            {
+                LogSendFailed(ex, notification.Id, notification.Attempts, settings.MaxSendAttempts, retryAt);
+            }
         }
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Notification {NotificationId} ({Type}) for video {VideoId} sent")]
     private partial void LogSent(Guid notificationId, Guid videoId, NotificationType type);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Sending notification {NotificationId} failed (attempt {Attempt} of {MaxAttempts})")]
-    private partial void LogSendFailed(Exception exception, Guid notificationId, int attempt, int maxAttempts);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sending notification {NotificationId} failed (attempt {Attempt} of {MaxAttempts}); next attempt at {RetryAt}")]
+    private partial void LogSendFailed(Exception exception, Guid notificationId, int attempt, int maxAttempts, DateTimeOffset retryAt);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Giving up notification {NotificationId} after {Attempts} failed sends")]
+    private partial void LogSendGivenUp(Exception exception, Guid notificationId, int attempts);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Giving up notification {NotificationId}: user {UserId} has no contact (user.registered never arrived)")]
     private partial void LogNoContact(Guid notificationId, Guid userId);
