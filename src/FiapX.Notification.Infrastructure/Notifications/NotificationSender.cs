@@ -120,15 +120,27 @@ public sealed partial class NotificationSender(
         List<Guid> skip,
         CancellationToken cancellationToken)
     {
-        if (notification.Type != NotificationType.VideoFailed)
+        var email = notification.Type switch
         {
-            // Success e-mails are issue #5; nothing creates them yet.
+            NotificationType.VideoFailed => VideoFailedEmail.Build(
+                contact.Email,
+                contact.Name,
+                notification.VideoId,
+                notification.ErrorCode ?? string.Empty,
+                notification.ErrorMessage ?? string.Empty),
+            NotificationType.VideoCompleted => VideoCompletedEmail.Build(
+                contact.Email,
+                contact.Name,
+                notification.VideoId),
+            _ => null,
+        };
+
+        if (email is null)
+        {
             notification.GiveUp($"no e-mail template for {notification.Type}");
             return;
         }
 
-        var email = VideoFailedEmail.Build(contact.Email, contact.Name, notification.VideoId,
-            notification.ErrorCode ?? string.Empty, notification.ErrorMessage ?? string.Empty);
         try
         {
             await sender.SendAsync(email, cancellationToken);
