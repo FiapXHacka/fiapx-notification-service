@@ -24,7 +24,7 @@
   </ItemGroup>
 
   <ItemGroup Label="E-mail">
-    <PackageVersion Include="MailKit" Version="5.1.0" />
+    <PackageVersion Include="MailKit" Version="5.2.0" />
   </ItemGroup>
 
   <ItemGroup Label="Observability">
