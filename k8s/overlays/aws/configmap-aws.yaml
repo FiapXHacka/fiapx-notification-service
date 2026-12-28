@@ -3,5 +3,13 @@ kind: ConfigMap
 metadata:
   name: notification-service-config
 data:
+  # Replaced by the deploy workflow with vars.AUTH_ISSUER (the public issuer the API Gateway authorizer validates).
+  Auth__Issuer: "https://api.fiapx.local"
   Auth__MetadataAddress: "http://identity-service.fiapx.svc.cluster.local/.well-known/openid-configuration"
+  # In-cluster discovery runs over plain HTTP; the public side is HTTPS at the API Gateway.
+  Auth__RequireHttpsMetadata: "false"
+  # SES SMTP interface; the credentials and the verified sender come from the ExternalSecret.
+  Smtp__Host: "email-smtp.us-east-1.amazonaws.com"
+  Smtp__Port: "587"
+  Smtp__Security: "StartTls"
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability.svc.cluster.local:4317"
