@@ -9,3 +9,6 @@ coverage*.xml
 .vscode/
 .DS_Store
 .env
+
+# Merged coverage report (CI)
+coverage/
