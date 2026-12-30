@@ -61,7 +61,7 @@ dentro da transação do consumer.**
    o contato. O sender só pega notificações cujo contato já existe. Depois de `Notifications:ContactWaitTimeout` sem
    contato, a notificação vira `FAILED`. Isso evita o `nack(requeue)`, que o ADR-0007 proíbe para falhas, porque gastaria
    o limite de entregas em milissegundos.
-4. Falha no SMTP: nova tentativa na rodada seguinte, até `Notifications:MaxSendAttempts`, e depois `FAILED`. O backoff
+4. Falha no provedor de e-mail: nova tentativa na rodada seguinte, até `Notifications:MaxSendAttempts`, e depois `FAILED`. O backoff
    exponencial entre as tentativas é a issue #4.
 
 O texto do e-mail (HTML + texto puro) traz um motivo amigável por `errorCode` e, como detalhe, a mensagem segura do worker.
@@ -142,6 +142,8 @@ A fila, a DLQ e o limite de entregas são constantes no código (`RabbitMqTopolo
 Na AWS, configure `Email:Provider=Ses` e `Email:From` com um endereço pertencente à identidade verificada. O cliente SES
 usa a cadeia padrão do AWS SDK e as credenciais temporárias da role IRSA; não configure access keys ou credenciais SMTP.
 O ARN dessa identidade deve ser fornecido ao `fiapx-infra-k8s` para restringir `ses:SendEmail` à identidade correta.
+O workflow de deploy define `Email:From` a partir da variável de repositório `EMAIL_FROM`; configure-a com o endereço
+verificado no SES. O overlay AWS usa a API SES e não precisa do segredo SMTP `fiapx/notification-service/smtp`.
 
 Endpoints: `GET /health/live` e `GET /health/ready` (anônimos) e `GET /notifications`, que exige JWT e lista as 50
 notificações mais recentes do usuário do token (`sub`). O token é validado (RS256, issuer, audience e expiração) com as
