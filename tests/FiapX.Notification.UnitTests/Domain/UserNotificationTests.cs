@@ -42,7 +42,7 @@ public class UserNotificationTests
     public void MarkSent_RecordsAttemptAndClearsError()
     {
         var n = NewNotification();
-        n.RecordFailure("smtp timeout", maxAttempts: 3);
+        n.RecordFailure("smtp timeout", maxAttempts: 3, Now.AddSeconds(30));
 
         n.MarkSent(Now.AddMinutes(1));
 
@@ -50,6 +50,7 @@ public class UserNotificationTests
         n.Attempts.ShouldBe(2);
         n.SentAt.ShouldBe(Now.AddMinutes(1));
         n.LastError.ShouldBeNull();
+        n.NextAttemptAt.ShouldBeNull();
     }
 
     [Fact]
@@ -57,13 +58,15 @@ public class UserNotificationTests
     {
         var n = NewNotification();
 
-        n.RecordFailure("smtp timeout", maxAttempts: 2);
+        n.RecordFailure("smtp timeout", maxAttempts: 2, Now.AddSeconds(30));
         n.Status.ShouldBe(NotificationStatus.Pending);
-        n.RecordFailure("smtp refused", maxAttempts: 2);
+        n.NextAttemptAt.ShouldBe(Now.AddSeconds(30));
+        n.RecordFailure("smtp refused", maxAttempts: 2, Now.AddMinutes(1));
 
         n.Status.ShouldBe(NotificationStatus.Failed);
         n.Attempts.ShouldBe(2);
         n.LastError.ShouldBe("smtp refused");
+        n.NextAttemptAt.ShouldBeNull("a FAILED notification is not retried");
     }
 
     [Fact]
@@ -73,7 +76,7 @@ public class UserNotificationTests
         n.MarkSent(Now);
 
         Should.Throw<InvalidOperationException>(() => n.MarkSent(Now));
-        Should.Throw<InvalidOperationException>(() => n.RecordFailure("late", 3));
+        Should.Throw<InvalidOperationException>(() => n.RecordFailure("late", 3, Now));
     }
 
     [Fact]
@@ -81,8 +84,8 @@ public class UserNotificationTests
     {
         var n = NewNotification();
 
-        Should.Throw<ArgumentException>(() => n.RecordFailure(" ", 3));
-        Should.Throw<ArgumentOutOfRangeException>(() => n.RecordFailure("x", 0));
+        Should.Throw<ArgumentException>(() => n.RecordFailure(" ", 3, Now));
+        Should.Throw<ArgumentOutOfRangeException>(() => n.RecordFailure("x", 0, Now));
     }
 
     [Fact]

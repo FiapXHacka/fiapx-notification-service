@@ -39,6 +39,9 @@ public sealed class UserNotification
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset? SentAt { get; private set; }
 
+    /// <summary>While PENDING after a failed send: not before this instant (exponential backoff, ADR-0012).</summary>
+    public DateTimeOffset? NextAttemptAt { get; private set; }
+
     /// <summary>Contract error code of a failed video (video.processing-failed); null for other types.</summary>
     public string? ErrorCode { get; private set; }
 
@@ -87,10 +90,14 @@ public sealed class UserNotification
         Status = NotificationStatus.Sent;
         SentAt = now;
         LastError = null;
+        NextAttemptAt = null;
     }
 
-    /// <summary>Records a failed attempt; after <paramref name="maxAttempts"/> the notification is given up.</summary>
-    public void RecordFailure(string error, int maxAttempts)
+    /// <summary>
+    /// Records a failed attempt. It stays PENDING until <paramref name="retryAt"/>; after <paramref name="maxAttempts"/>
+    /// it is given up (FAILED).
+    /// </summary>
+    public void RecordFailure(string error, int maxAttempts, DateTimeOffset retryAt)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(error);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -100,6 +107,11 @@ public sealed class UserNotification
         if (Attempts >= maxAttempts)
         {
             Status = NotificationStatus.Failed;
+            NextAttemptAt = null;
+        }
+        else
+        {
+            NextAttemptAt = retryAt;
         }
     }
 
@@ -110,6 +122,7 @@ public sealed class UserNotification
         EnsurePending();
         Status = NotificationStatus.Failed;
         LastError = reason;
+        NextAttemptAt = null;
     }
 
     private void EnsurePending()

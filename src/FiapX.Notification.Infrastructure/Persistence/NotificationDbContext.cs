@@ -43,6 +43,8 @@ public sealed class NotificationDbContext(DbContextOptions<NotificationDbContext
             e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             e.HasIndex(x => new { x.VideoId, x.Type }).IsUnique().HasDatabaseName("ux_notifications_video_type");
             e.HasIndex(x => new { x.UserId, x.CreatedAt }).IsDescending(false, true).HasDatabaseName("ix_notifications_user");
+            // The sender's query: only PENDING rows, oldest first.
+            e.HasIndex(x => x.CreatedAt).HasFilter("status = 'PENDING'").HasDatabaseName("ix_notifications_pending");
         });
 
         modelBuilder.Entity<InboxMessage>(e =>

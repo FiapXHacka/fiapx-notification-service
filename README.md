@@ -26,7 +26,8 @@ video-processor ── video.processing-failed ──┘                        
 | #1 | Scaffold: Clean Architecture, consumer RabbitMQ com inbox, EF Core, JWT, health, OTel, CI + Sonar | feito |
 | #2 | Projeção `user_contacts` a partir de `user.registered` | feito |
 | #3 | E-mail de falha (`video.processing-failed`) | feito |
-| #4 / #5 | Retry de envio, e-mail de sucesso | pendente |
+| #4 | Retry de envio com backoff exponencial e métrica `fiapx_notifications_total` | feito |
+| #5 | E-mail de sucesso | em revisão (#28) |
 
 Os três tipos ligados à fila têm handler. O de `video.processed` só confirma a mensagem (via inbox) até o e-mail de
 sucesso (#5) existir, para os eventos não irem para a DLQ.
@@ -60,8 +61,22 @@ dentro da transação do consumer.**
    o contato. O sender só pega notificações cujo contato já existe. Depois de `Notifications:ContactWaitTimeout` sem
    contato, a notificação vira `FAILED`. Isso evita o `nack(requeue)`, que o ADR-0007 proíbe para falhas, porque gastaria
    o limite de entregas em milissegundos.
-4. Falha no SMTP: nova tentativa na rodada seguinte, até `Notifications:MaxSendAttempts`, e depois `FAILED`. O backoff
-   exponencial entre as tentativas é a issue #4.
+4. Falha no SMTP: ver "Retry de envio (#4)" abaixo.
+
+### Retry de envio (#4)
+
+SMTP fora do ar não perde a notificação nem a repete em loop (ADR-0012):
+
+- A falha incrementa `attempts`, grava `last_error` e agenda `next_attempt_at` com **backoff exponencial**:
+  `RetryBaseDelay` × 2^(falhas − 1), limitado a `RetryMaxDelay`, com ±20% de jitter (padrão: 30 s, depois 60 s).
+  O sender só pega notificações `PENDING` já vencidas.
+- Depois de `MaxSendAttempts` (3) tentativas, a notificação fica `FAILED`.
+- A espera está **na linha**, não em memória (por isso não usei Polly, como a issue sugeria): sobrevive a um restart,
+  outra réplica continua de onde parou, e o sender não fica parado esperando enquanto há outras notificações para enviar.
+- Métrica `fiapx.notifications{status, type}` (Prometheus: `fiapx_notifications_total`), com `status` = `sent`,
+  `retry` ou `failed`, registrada só depois do commit.
+- Testado com o SMTP inacessível (3 tentativas espaçadas, depois `FAILED`) e com um SMTP que falha duas vezes e volta
+  (enviado na 3ª tentativa, respeitando o backoff).
 
 O texto do e-mail (HTML + texto puro) traz um motivo amigável por `errorCode` e, como detalhe, a mensagem segura do worker.
 Para um código desconhecido, usa só a mensagem do worker. O evento não traz o nome do arquivo, então o e-mail identifica
@@ -131,6 +146,7 @@ Chaves canônicas, iguais nos três serviços .NET. Credenciais nunca ficam no `
 | `Smtp:Security` | `Auto` | `Auto` usa STARTTLS quando o servidor oferece; `None`, `StartTls`, `SslOnConnect` |
 | `Notifications:PollInterval` | `00:00:02` | Intervalo do sender quando não há o que enviar |
 | `Notifications:MaxSendAttempts` | `3` | Tentativas de envio antes de `FAILED` |
+| `Notifications:RetryBaseDelay` / `RetryMaxDelay` | `00:00:30` / `00:10:00` | Backoff entre tentativas (dobra a cada falha, ±20%) |
 | `Notifications:ContactWaitTimeout` | `00:15:00` | Quanto uma notificação espera o `user.registered` do usuário |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` | — / `notification-service` | Exportação OTLP |
 

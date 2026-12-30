@@ -1,3 +1,4 @@
+using FiapX.Notification.Infrastructure.Notifications;
 using FiapX.Notification.Infrastructure.Messaging;
 using Npgsql;
 using OpenTelemetry;
@@ -33,7 +34,8 @@ public static class ObservabilityExtensions
             .WithMetrics(m => m
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
-                .AddRuntimeInstrumentation());
+                .AddRuntimeInstrumentation()
+                .AddMeter(NotificationMetrics.MeterName));
 
         // Export only when a collector is configured (compose/EKS); tests and local runs stay quiet.
         if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
