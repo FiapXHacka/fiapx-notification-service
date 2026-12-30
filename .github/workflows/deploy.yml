@@ -19,10 +19,25 @@ env:
   EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'fiapx' }}
 
 jobs:
+  validate-config:
+    name: Validate deployment configuration
+    if: ${{ vars.AWS_DEPLOY_ROLE_ARN != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate SES sender
+        env:
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+        run: |
+          if [ -z "$EMAIL_FROM" ]; then
+            echo "::error::Set the repository variable EMAIL_FROM to a verified SES sender address."
+            exit 1
+          fi
+
   deploy:
     name: Scan, push to ECR & deploy to EKS
+    needs: validate-config
     # Skipped until the OIDC deploy role exists (fiapx-infra-k8s): no red runs on main, and the aws environment is not auto-created unprotected.
-    if: ${{ vars.AWS_DEPLOY_ROLE_ARN != '' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
+    if: ${{ needs.validate-config.result == 'success' && vars.AWS_DEPLOY_ROLE_ARN != '' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
     runs-on: ubuntu-latest
     environment: aws
     permissions:
@@ -84,6 +99,7 @@ jobs:
           IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
           IRSA_ROLE_ARN: ${{ vars.IRSA_ROLE_ARN }}
           AUTH_ISSUER: ${{ vars.AUTH_ISSUER }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
         run: |
           IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
           cd k8s/overlays/aws
@@ -91,6 +107,7 @@ jobs:
           if [ -n "$AUTH_ISSUER" ]; then
             sed -i "s|^  Auth__Issuer: .*|  Auth__Issuer: \"${AUTH_ISSUER}\"|" configmap-aws.yaml
           fi
+          sed -i "s|^  Email__From: .*|  Email__From: \"${EMAIL_FROM}\"|" configmap-aws.yaml
           if [ -n "$IRSA_ROLE_ARN" ]; then
             kustomize edit add patch --kind ServiceAccount --name notification-service \
               --patch "[{\"op\":\"add\",\"path\":\"/metadata/annotations\",\"value\":{\"eks.amazonaws.com/role-arn\":\"${IRSA_ROLE_ARN}\"}}]"
